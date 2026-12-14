@@ -9,7 +9,7 @@
 source /root/menufunc.h
 #####################################################################################################
 
-BOOTVER="0.1.5m"
+BOOTVER="0.1.5o"
 FRIENDLOG="/mnt/tcrp/friendlog.log"
 AUTOUPDATES="1"
 userconfigfile=/mnt/tcrp/user_config.json
@@ -306,6 +306,7 @@ function history() {
 	       stopping DHCP services; keep validation for configured static entries.
 	0.1.5m Detect custom and dsm-kernel-compat kernel signatures in zImage-dsm;
 	       skip FRIEND kpatch independently of the selected module pack.
+	0.1.5o Support configured Wi-Fi PSK connections and separate wireless from wired NIC handling.
 
     Current Version : ${BOOTVER}
     --------------------------------------------------------------------------------------
@@ -328,6 +329,7 @@ function showlastupdate() {
 0.1.5l Ignore the empty default ipsettings scaffold and remain on DHCP.
 0.1.5m Detect custom and dsm-kernel-compat kernel signatures to skip kpatch,
        including when all-modules is selected.
+0.1.5o Connect configured Wi-Fi through ConnMan and preserve wired NIC handling.
 	   
 EOF
 }
@@ -1668,9 +1670,43 @@ function matchpciidmodule() {
 
 }
 
+function friend_network_ifaces() {
+  local path name root="${MSHELL_FRIEND_SYSNET:-/sys/class/net}"
+  for path in "$root"/*; do
+    [ -e "$path" ] || continue
+    name=${path##*/}
+    case "$name" in lo|p2p*) continue;; esac
+    [ -e "$path/device" ] || [ -e "$path/phy80211" ] || continue
+    printf '%s\n' "$name"
+  done
+}
+
+function friend_wired_ifaces() {
+  local name root="${MSHELL_FRIEND_SYSNET:-/sys/class/net}"
+  for name in $(friend_network_ifaces); do
+    case "$name" in eth[0-9]*) [ -e "$root/$name/phy80211" ] || printf '%s\n' "$name";; esac
+  done
+}
+
+function friend_primary_ipv4() {
+  local addr iface
+  addr=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1; i<NF; i++) if ($i == "src") {print $(i+1); exit}}')
+  if [ -n "$addr" ]; then printf '%s\n' "$addr"; return 0; fi
+  for iface in $(friend_network_ifaces); do
+    addr=$(ip -4 addr show dev "$iface" 2>/dev/null | awk '$1 == "inet" && $2 !~ /^169\.254\./ {split($2,a,"/"); print a[1]; exit}')
+    [ -z "$addr" ] || { printf '%s\n' "$addr"; return 0; }
+  done
+  return 1
+}
+
 function sortnetif() {
   ETHLIST=""
-  ETHX=$(ls /sys/class/net/ 2>/dev/null | grep eth) # real network cards list
+  # A wireless interface called ethN can occupy a target name; never rename it.
+  local path
+  for path in /sys/class/net/eth[0-9]*/phy80211; do
+    [ ! -e "$path" ] || { echo 'Skipping wired sort: wireless interface uses an eth name'; return 0; }
+  done
+  ETHX=$(friend_wired_ifaces)
   for ETH in ${ETHX}; do
     MAC="$(cat /sys/class/net/${ETH}/address 2>/dev/null | sed 's/://g' | tr '[:upper:]' '[:lower:]')"
     BUSINFO=$(ethtool -i ${ETH} 2>/dev/null | grep bus-info | awk '{print $2}')
@@ -1746,7 +1782,7 @@ function get_vendor_device() {
 
 function getip() {
 
-    ethdevs=$(ls /sys/class/net/ | grep -v lo || true)
+    ethdevs=$(friend_network_ifaces)
 
     sleep 3
 
@@ -1774,7 +1810,7 @@ function getip() {
         fi
 
         read vendor device < <(get_vendor_device $eth)
-        if [ ! -z "${vendor}" ] && [ ! -z "${device}" ]; then
+        if [ ! -e "/sys/class/net/${eth}/phy80211" ] && [ ! -z "${vendor}" ] && [ ! -z "${device}" ]; then
             matchdriver=$(echo "$(matchpciidmodule ${vendor} ${device})")
             if [ ! -z "${matchdriver}" ]; then
                 if [ "${matchdriver}" != "${driver}" ]; then
@@ -1797,7 +1833,9 @@ function getip() {
 
         LASTIP="${ip4%%/*}"
         is_static=$(jq -r --arg d "${eth}" '[.ipsettings[]? | select(.ipiface == $d)] | length' "${userconfigfile}" 2>/dev/null)
-        local line="$(msgnormal "${ip4}"), Network Interface Card : ${busid}, ${eth} [${vendor}:${device}] (${driver}) "
+        local kind="Network Interface Card"
+        [ ! -e "/sys/class/net/${eth}/phy80211" ] || kind="Wi-Fi Interface"
+        local line="$(msgnormal "${ip4}"), ${kind} : ${busid}, ${eth} [${vendor}:${device}] (${driver}) "
         if [ "${is_static}" != "0" ] && [ -n "${is_static}" ]; then
             static_lines+=("${line}")
             [ "$(jq -r --arg d "${eth}" '[.ipsettings[]? | select(.ipiface == $d)][0].primary // false' "${userconfigfile}" 2>/dev/null)" = "true" ] && PRIMARYIP="${ip4%%/*}"
@@ -1915,7 +1953,7 @@ function checkupgrade() {
 function setmac() {
 
     # Set custom MAC if defined
-    ethdevs=$(ls /sys/class/net/ | grep -v lo || true)
+    ethdevs=$(friend_wired_ifaces)
     /etc/init.d/S41dhcpcd stop >/dev/null 2>&1
     /etc/init.d/S40network stop >/dev/null 2>&1    
     I=1
@@ -2391,10 +2429,28 @@ function boot() {
     migrate_ipsettings_schema
     if [ "$(configured_ipsettings_count)" -gt 0 ]; then
         setnetwork
+        if grep -qw 'mshell.friend_wifi=1' /proc/cmdline; then
+            /bin/sh /root/tools/friend-wifi-connect.sh "$userconfigfile" || echo '[friend-wifi] Connection unavailable; continuing with existing network'
+        fi
     else
         sortnetif 2>&1 | awk '{ print strftime("%Y-%m-%d %H:%M:%S"), $0; }' >>$FRIENDLOG
         # Set Mac Address according to user_config
         setmac
+
+        if grep -qw 'mshell.friend_wifi=1' /proc/cmdline; then
+            if pidof dhcpcd >/dev/null 2>&1 && ! grep -Eq '^[[:space:]]*persistent([[:space:]]|$)' /etc/dhcpcd.conf; then
+                echo '[friend-wifi] DHCP manager cannot be stopped safely; continuing with existing network'
+            else
+                # persistent retains wired addresses/routes while ConnMan owns Wi-Fi DHCP.
+                /etc/init.d/S41dhcpcd stop >/dev/null 2>&1
+                for attempt in $(seq 1 5); do pidof dhcpcd >/dev/null 2>&1 || break; sleep 1; done
+                if pidof dhcpcd >/dev/null 2>&1; then
+                    echo '[friend-wifi] DHCP manager still running; avoiding a competing client'
+                else
+                    /bin/sh /root/tools/friend-wifi-connect.sh "$userconfigfile" || echo '[friend-wifi] Connection unavailable; continuing with existing network'
+                fi
+            fi
+        fi
 
         # Get IP Address after setting new mac address to display IP
         getip
@@ -2894,9 +2950,12 @@ function initialize() {
             echo -e "To check the settings and installed addons using the \e[35mntp.sh\e[0m command." 
             echo ""
 	    sleep 3
-            IP="$(ip route show dev eth0 2>/dev/null | grep default | grep metric | awk '{print $7}')"
-            IP=$(echo -n "${IP}" | tr '\n' '\b')
-            echo -e "To use the xTCRP web console, access \e[33m${IP}:7681\e[0m with a web browser."
+            IP="$(friend_primary_ipv4 || true)"
+            if [ -n "$IP" ]; then
+                echo -e "To use the xTCRP web console, access \e[33m${IP}:7681\e[0m with a web browser."
+            else
+                echo 'No network IPv4 address is available for the xTCRP web console.'
+            fi
 
             # [0.1.4q] MSHELL Manager auto-rebuild trigger.
             #
@@ -2941,8 +3000,11 @@ function initialize() {
     readconfig
 
     # No network devices
-    eths=$(ls /sys/class/net/ | grep -v lo || true)    
-    [ $(echo ${eths} | wc -w) -le 0 ] && TEXT "No NIC found! - Loader does not work without Network connection." && exit 99
+    if grep -qw 'mshell.friend_wifi=1' /proc/cmdline; then
+        for attempt in $(seq 1 20); do [ -n "$(friend_network_ifaces)" ] && break; sleep 1; done
+    fi
+    eths=$(friend_network_ifaces)
+    [ -n "$eths" ] || { TEXT "No wired or wireless NIC found! - Loader does not work without Network connection."; exit 99; }
 
     # Update user config file to latest version
     updateuserconfigfile
