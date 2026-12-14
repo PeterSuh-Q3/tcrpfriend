@@ -1,0 +1,7 @@
+config BR2_PACKAGE_BCM4360_OPEN
+	bool "bcm4360-open (Linux 6.6 pilot)"
+	depends on BR2_LINUX_KERNEL && BR2_x86_64
+	help
+	  Build bcm4360_open against the same FRIEND kernel and providers.
+	  The required bcm4360/bcm4360-data.bin is not included.
+	  Runtime hardware and firmware redistribution remain unverified.

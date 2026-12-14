@@ -58,10 +58,12 @@ jobs:
           VERSION=`grep "BOOTVER=" /home/runner/work/tcrpfriend/tcrpfriend/buildroot/board/tcrpfriend/rootfs-overlay/root/boot.sh | awk -F\" '{print $2}'`
           echo "Version: ${VERSION}"
           echo '---start make---'
+          export BR2_EXTERNAL="$GITHUB_WORKSPACE/buildroot-external"
           make -j$(nproc) ${{github.event.inputs.board}}_defconfig
           make -j$(nproc)
           echo 'Wi-Fi modules in FRIEND rootfs:'
-          find output/target -type f \( -name 'iwlwifi.ko*' -o -name 'iwlmvm.ko*' -o -name 'brcmfmac.ko*' -o -name 'mt7601u.ko*' -o -name 'rtl8xxxu.ko*' \) -print
+          find output/target -type f \( -name 'iwlwifi.ko*' -o -name 'iwlmvm.ko*' -o -name 'brcmfmac.ko*' -o -name 'bcm4360_open.ko*' -o -name 'mt7601u.ko*' -o -name 'rtl8xxxu.ko*' \) -print
+          find output/target -type f -name 'bcm4360_open.ko*' -print -quit | grep -q . || { echo 'bcm4360_open.ko missing' >&2; exit 1; }
           cp -vf /opt/buildroot/output/images/bzImage /opt/firmware/bzImage-friend || exit 1
           cp -vf /opt/buildroot/output/images/rootfs.cpio.xz /opt/firmware/initrd-friend || exit 1
       - name: Upload buildroot-${{github.event.inputs.branches-tags}}-${{github.event.inputs.board}}

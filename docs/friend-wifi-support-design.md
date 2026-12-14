@@ -49,6 +49,8 @@ firmwarewifi.cpio.gz    # Wi-Fi 사용 시 별도 로딩
 
 DSM에 사용하는 `tcrp-modules/firmware/common/firmwarewifi.tgz`를 공통 원본으로 활용한다. 고정된 출처와 버전의 아카이브 및 SHA-256을 확인하고 경로·심볼릭 링크·소유권을 안전하게 검증하여 `/usr/lib/firmware/`를 루트 기준 경로로 가진 `newc` 형식의 `firmwarewifi.cpio.gz`를 생성한다. 원본 `firmwarewifi.tgz`는 DSM용으로 그대로 유지하고, 출처와 라이선스도 보존한다. 별도 initramfs는 일반 공통 initrd에 합치지 않는다.
 
+생성된 `firmwarewifi.cpio.gz`와 `firmwarewifi.cpio.gz.sha256`은 `tcrp-modules/firmware/common/`에 보관한다. `mshell-modules`의 공통 펌웨어 패키징은 원본 팩과 별도 initramfs를 함께 생성·갱신한다. MSHELL 로더 빌드 시 Wi-Fi 설정이 있으면 P3의 기존 파일을 검증하고, 필요 시 common에서 다운로드하여 검증 후 준비한다. 파일이 준비되지 않으면 기존 0–3번을 유지하고 Wi-Fi 엔트리를 추가하지 않는다. 저장소의 해시 파일과 아카이브를 같은 출처에서 받는 검사는 전송 손상 검출용이며 독립적인 서명 검증이 아니다.
+
 Wi-Fi 부팅 시 GRUB이 공통 initrd와 펌웨어 initramfs를 순서대로 전달한다. 커널이 init 시작 전에 둘을 풀어 EUDEV의 최초 장치 탐색 전에 펌웨어를 준비한다. `boot.sh`에서 P3를 조기 마운트하거나 펌웨어를 재압축 해제하는 로직은 사용하지 않는다. GRUB의 다중 initrd, 압축 형식 및 실제 아카이브 경로·덮어쓰기 동작은 실기에서 검증한다.
 
 같은 펌웨어팩을 사용하더라도 FRIEND 커널 드라이버의 요구 파일명과 버전까지 자동으로 일치하는 것은 아니다. 전체 대상 모듈의 요구사항을 정적으로 대조하고, 첫 실기인 BE200의 실제 PCI ID, 드라이버·펌웨어 요청 및 부팅 로그로 확인한다. 아카이브 전체의 압축 전후 크기와 로더 파티션 여유 공간을 측정한 뒤 필요하면 제조사별 분할을 검토한다. 현재 용량 증가는 미측정이다.

@@ -1,0 +1,1 @@
+source "$BR2_EXTERNAL_MSHELL_FRIEND_PATH/package/bcm4360-open/Config.in"

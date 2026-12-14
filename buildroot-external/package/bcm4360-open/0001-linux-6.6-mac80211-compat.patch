@@ -1,0 +1,57 @@
+From: MSHELL FRIEND maintainers
+Subject: [PATCH] bcm4360_open: adapt to Linux 6.6 mac80211
+
+Use the Linux 6.6 single-channel configuration callbacks and unaligned
+header. This is a compile-time port and has not been hardware-validated.
+
+--- a/drv/fw.c
++++ b/drv/fw.c
+@@ -4,7 +4,7 @@
+  * from Broadcom's download and stays on the machine (b43-fwcutter model).
+  */
+ #include <linux/mm.h>
+-#include <linux/unaligned.h>
++#include <asm/unaligned.h>
+ 
+ #include "drv.h"
+ 
+--- a/drv/mac80211.c
++++ b/drv/mac80211.c
+@@ -4,7 +4,7 @@
+  * crypto in software); the core does what the hardware needs.
+  */
+ #include <linux/module.h>
+-#include <linux/unaligned.h>
++#include <asm/unaligned.h>
+ 
+ #include "drv.h"
+ 
+@@ -635,7 +635,7 @@ static int bcm4360_start(struct ieee80211_hw *ieee)
+ 	return err ? -EIO : 0;
+ }
+ 
+-static void bcm4360_stop(struct ieee80211_hw *ieee, bool suspend)
++static void bcm4360_stop(struct ieee80211_hw *ieee)
+ {
+ 	struct bcm4360_dev *dev = ieee->priv;
+ 
+@@ -687,7 +687,7 @@ static void bcm4360_remove_interface(struct ieee80211_hw *ieee, struct ieee80211
+ 	dev->vif = NULL;
+ }
+ 
+-static int bcm4360_config(struct ieee80211_hw *ieee, int radio_idx, u32 changed)
++static int bcm4360_config(struct ieee80211_hw *ieee, u32 changed)
+ {
+ 	struct bcm4360_dev *dev = ieee->priv;
+ 	struct ieee80211_conf *conf = &ieee->conf;
+@@ -1070,10 +1070,6 @@ static const struct ieee80211_ops bcm4360_ops = {
+ 	.update_tkip_key = bcm4360_update_tkip_key,
+ 	.mgd_prepare_tx = bcm4360_mgd_prepare_tx,
+ 	.mgd_complete_tx = bcm4360_mgd_complete_tx,
+-	.add_chanctx = ieee80211_emulate_add_chanctx,
+-	.remove_chanctx = ieee80211_emulate_remove_chanctx,
+-	.change_chanctx = ieee80211_emulate_change_chanctx,
+-	.switch_vif_chanctx = ieee80211_emulate_switch_vif_chanctx,
+ };
+ 
+ const struct ieee80211_ops *bcm4360_mac80211_ops_get(void)
