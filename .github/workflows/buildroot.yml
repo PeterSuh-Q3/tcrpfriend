@@ -10,7 +10,7 @@ on:
       branches-tags:
         description: 'branches-tags'
         required: true
-        default: '2023.11.x'
+        default: '2023.11.3'
       board:
         description: 'board'
         required: true
@@ -18,7 +18,7 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@main
       - name: Clone source code
@@ -28,7 +28,11 @@ jobs:
       - name: Install packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y libelf-dev locales busybox dialog curl xz-utils cpio sed
+          sudo apt-get install -y libelf-dev locales busybox dialog curl xz-utils cpio sed gcc-12 g++-12
+          mkdir -p "$RUNNER_TEMP/buildroot-host-tools"
+          ln -s /usr/bin/gcc-12 "$RUNNER_TEMP/buildroot-host-tools/gcc"
+          ln -s /usr/bin/g++-12 "$RUNNER_TEMP/buildroot-host-tools/g++"
+          echo "$RUNNER_TEMP/buildroot-host-tools" >> "$GITHUB_PATH"
           
       - name: Bring over config files from redpill-load
         run: |
@@ -46,6 +50,11 @@ jobs:
           cp -rf /opt/config-files/redpill-load/config /home/runner/work/tcrpfriend/tcrpfriend/buildroot/board/tcrpfriend/rootfs-overlay/root/
           chmod 777 board/tcrpfriend/rootfs-overlay/root/*.sh
           chmod 777 board/tcrpfriend/rootfs-overlay/root/tools/*
+          echo "Host build environment:"
+          cat /etc/os-release
+          gcc --version | head -1
+          g++ --version | head -1
+          ldd --version | head -1
           VERSION=`grep "BOOTVER=" /home/runner/work/tcrpfriend/tcrpfriend/buildroot/board/tcrpfriend/rootfs-overlay/root/boot.sh | awk -F\" '{print $2}'`
           echo "Version: ${VERSION}"
           echo '---start make---'
