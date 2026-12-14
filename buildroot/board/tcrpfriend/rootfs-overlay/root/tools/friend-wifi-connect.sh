@@ -1,5 +1,5 @@
 #!/bin/sh
-# FRIEND Wi-Fi: let the existing ConnMan instance own WPA and DHCP.
+# FRIEND Wi-Fi: wired first; WPA and DHCP are scoped to wireless only.
 set -u
 set +x
 umask 077
@@ -19,11 +19,17 @@ log() {
 [ "$(id -u)" -eq 0 ] || { log 'Root access required'; exit 1; }
 jq -e '(.wifi.ssid|type)=="string" and (.wifi.ssid|utf8bytelength)>0 and (.wifi.ssid|utf8bytelength)<=32 and (.wifi.psk|type)=="string" and (.wifi.psk|length)==64 and (.wifi.psk|explode|all((.>=48 and .<=57) or (.>=65 and .<=70) or (.>=97 and .<=102)))' "$cfg" >/dev/null 2>&1 || { log 'Wi-Fi SSID or PSK is invalid; configure Wi-Fi again'; exit 1; }
 backend=direct
-if command -v connmanctl >/dev/null 2>&1 && pidof connmand >/dev/null 2>&1; then
-    backend=connman
-elif pidof dhcpcd >/dev/null 2>&1 || pidof udhcpc >/dev/null 2>&1 || pidof wpa_supplicant >/dev/null 2>&1; then
-    log 'Existing network manager detected; refusing to start competing clients'; exit 1
-fi
+for wired in "$sysnet"/eth*; do
+    [ -e "$wired" ] || continue
+    dev=${wired##*/}
+    [ "$(cat "$wired/carrier" 2>/dev/null)" = 1 ] || continue
+    if ip -4 -o addr show dev "$dev" 2>/dev/null | awk '$4 !~ /^169\.254\./ && $4 !~ /^127\./ {found=1} END {exit !found}'; then
+        if ip route show default | grep -Eq "(^|[[:space:]])dev[[:space:]]+$dev([[:space:]]|$)"; then
+            log "Wired network available on $dev; Wi-Fi not needed"
+            exit 0
+        fi
+    fi
+done
 mkdir -p "$run" "$store" || exit 1
 chmod 700 "$run" || exit 1
 mkdir "$run/lock" 2>/dev/null || { log 'Wi-Fi connection is already being prepared'; exit 1; }

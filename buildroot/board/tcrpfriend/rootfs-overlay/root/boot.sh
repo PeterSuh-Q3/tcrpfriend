@@ -329,7 +329,7 @@ function showlastupdate() {
 0.1.5l Ignore the empty default ipsettings scaffold and remain on DHCP.
 0.1.5m Detect custom and dsm-kernel-compat kernel signatures to skip kpatch,
        including when all-modules is selected.
-0.1.5o Connect configured Wi-Fi through ConnMan and preserve wired NIC handling.
+0.1.5o Prefer wired networking; connect configured Wi-Fi directly when wired networking is unavailable.
 	   
 EOF
 }
@@ -2445,24 +2445,11 @@ function boot() {
 
         if grep -qw 'mshell.friend_wifi=1' /proc/cmdline; then
             /bin/sh /root/tools/friend-wifi-diagnostics.sh before-connect
-            if pidof dhcpcd >/dev/null 2>&1 && ! grep -Eq '^[[:space:]]*persistent([[:space:]]|$)' /etc/dhcpcd.conf; then
-                /bin/sh /root/tools/friend-wifi-diagnostics.sh manager-conflict
-                echo '[friend-wifi] DHCP manager cannot be stopped safely; continuing with existing network'
+            if /bin/sh /root/tools/friend-wifi-connect.sh "$userconfigfile"; then
+                /bin/sh /root/tools/friend-wifi-diagnostics.sh connected
             else
-                # persistent retains wired addresses/routes while ConnMan owns Wi-Fi DHCP.
-                /etc/init.d/S41dhcpcd stop >/dev/null 2>&1
-                for attempt in $(seq 1 5); do pidof dhcpcd >/dev/null 2>&1 || break; sleep 1; done
-                if pidof dhcpcd >/dev/null 2>&1; then
-                    /bin/sh /root/tools/friend-wifi-diagnostics.sh manager-conflict
-                    echo '[friend-wifi] DHCP manager still running; avoiding a competing client'
-                else
-                    if /bin/sh /root/tools/friend-wifi-connect.sh "$userconfigfile"; then
-                        /bin/sh /root/tools/friend-wifi-diagnostics.sh connected
-                    else
-                        /bin/sh /root/tools/friend-wifi-diagnostics.sh connect-failed
-                        echo '[friend-wifi] Connection unavailable; continuing with existing network'
-                    fi
-                fi
+                /bin/sh /root/tools/friend-wifi-diagnostics.sh connect-failed
+                echo '[friend-wifi] Connection unavailable; continuing with existing network'
             fi
         fi
 
