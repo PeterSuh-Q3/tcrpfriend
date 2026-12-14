@@ -42,12 +42,13 @@ jobs:
           ls -ltr /opt/config-files/redpill-load/config 
       - name: Build
         run: |
+          set -euo pipefail
           mkdir /opt/firmware
           cd /opt/buildroot
           git checkout ${{github.event.inputs.branches-tags}}
           git pull origin ${{github.event.inputs.branches-tags}}
-          cp -rf /home/runner/work/tcrpfriend/tcrpfriend/buildroot/* .
-          cp -rf /opt/config-files/redpill-load/config /home/runner/work/tcrpfriend/tcrpfriend/buildroot/board/tcrpfriend/rootfs-overlay/root/
+          cp -rf "$GITHUB_WORKSPACE"/buildroot/* .
+          cp -a /opt/config-files/redpill-load/config board/tcrpfriend/rootfs-overlay/root/
           chmod 777 board/tcrpfriend/rootfs-overlay/root/*.sh
           chmod 777 board/tcrpfriend/rootfs-overlay/root/tools/*
           echo "Host build environment:"
@@ -60,12 +61,22 @@ jobs:
           echo '---start make---'
           export BR2_EXTERNAL="$GITHUB_WORKSPACE/buildroot-external"
           make -j$(nproc) ${{github.event.inputs.board}}_defconfig
+          support/kconfig/merge_config.sh -m .config "$GITHUB_WORKSPACE/buildroot/configs/tcrpfriend_wifi_buildroot.fragment"
+          make olddefconfig
+          grep -qx 'BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="6.6.22"' .config
+          grep -qx 'BR2_PACKAGE_BCM4360_OPEN=y' .config
           make -j$(nproc)
           echo 'Wi-Fi modules in FRIEND rootfs:'
           find output/target -type f \( -name 'iwlwifi.ko*' -o -name 'iwlmvm.ko*' -o -name 'brcmfmac.ko*' -o -name 'bcm4360_open.ko*' -o -name 'mt7601u.ko*' -o -name 'rtl8xxxu.ko*' \) -print
           find output/target -type f -name 'bcm4360_open.ko*' -print -quit | grep -q . || { echo 'bcm4360_open.ko missing' >&2; exit 1; }
           cp -vf /opt/buildroot/output/images/bzImage /opt/firmware/bzImage-friend || exit 1
           cp -vf /opt/buildroot/output/images/rootfs.cpio.xz /opt/firmware/initrd-friend || exit 1
+          cp -v .config /opt/firmware/buildroot.config
+          cp -v output/build/linux-6.6.22/.config /opt/firmware/kernel.config
+          cp -v output/build/linux-6.6.22/Module.symvers /opt/firmware/Module.symvers
+          git -C /opt/buildroot rev-parse HEAD > /opt/firmware/buildroot-revision
+          git -C /opt/config-files/redpill-load rev-parse HEAD > /opt/firmware/redpill-load-revision
+          (cd /opt/firmware && sha256sum bzImage-friend initrd-friend > SHA256SUMS)
       - name: Upload buildroot-${{github.event.inputs.branches-tags}}-${{github.event.inputs.board}}
         uses: actions/upload-artifact@v4
         with:
