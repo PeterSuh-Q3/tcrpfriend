@@ -2430,7 +2430,13 @@ function boot() {
     if [ "$(configured_ipsettings_count)" -gt 0 ]; then
         setnetwork
         if grep -qw 'mshell.friend_wifi=1' /proc/cmdline; then
-            /bin/sh /root/tools/friend-wifi-connect.sh "$userconfigfile" || echo '[friend-wifi] Connection unavailable; continuing with existing network'
+            /bin/sh /root/tools/friend-wifi-diagnostics.sh before-connect
+            if /bin/sh /root/tools/friend-wifi-connect.sh "$userconfigfile"; then
+                /bin/sh /root/tools/friend-wifi-diagnostics.sh connected
+            else
+                /bin/sh /root/tools/friend-wifi-diagnostics.sh connect-failed
+                echo '[friend-wifi] Connection unavailable; continuing with existing network'
+            fi
         fi
     else
         sortnetif 2>&1 | awk '{ print strftime("%Y-%m-%d %H:%M:%S"), $0; }' >>$FRIENDLOG
@@ -2438,16 +2444,24 @@ function boot() {
         setmac
 
         if grep -qw 'mshell.friend_wifi=1' /proc/cmdline; then
+            /bin/sh /root/tools/friend-wifi-diagnostics.sh before-connect
             if pidof dhcpcd >/dev/null 2>&1 && ! grep -Eq '^[[:space:]]*persistent([[:space:]]|$)' /etc/dhcpcd.conf; then
+                /bin/sh /root/tools/friend-wifi-diagnostics.sh manager-conflict
                 echo '[friend-wifi] DHCP manager cannot be stopped safely; continuing with existing network'
             else
                 # persistent retains wired addresses/routes while ConnMan owns Wi-Fi DHCP.
                 /etc/init.d/S41dhcpcd stop >/dev/null 2>&1
                 for attempt in $(seq 1 5); do pidof dhcpcd >/dev/null 2>&1 || break; sleep 1; done
                 if pidof dhcpcd >/dev/null 2>&1; then
+                    /bin/sh /root/tools/friend-wifi-diagnostics.sh manager-conflict
                     echo '[friend-wifi] DHCP manager still running; avoiding a competing client'
                 else
-                    /bin/sh /root/tools/friend-wifi-connect.sh "$userconfigfile" || echo '[friend-wifi] Connection unavailable; continuing with existing network'
+                    if /bin/sh /root/tools/friend-wifi-connect.sh "$userconfigfile"; then
+                        /bin/sh /root/tools/friend-wifi-diagnostics.sh connected
+                    else
+                        /bin/sh /root/tools/friend-wifi-diagnostics.sh connect-failed
+                        echo '[friend-wifi] Connection unavailable; continuing with existing network'
+                    fi
                 fi
             fi
         fi
@@ -2481,6 +2495,8 @@ function boot() {
 
     # BOOTSCREEN_LOG 캡처 종료, 표준출력/에러를 원래 fd로 복원
     exec 1>&3 2>&4 3>&- 4>&-
+    # Persist only a bounded, redacted snapshot. Failure must not interrupt boot.
+    python3 /root/tools/persist-bootscreen.py "$BOOTSCREEN_LOG" "$userconfigfile" /mnt/tcrp >/dev/null 2>&1 || true
 
     if [ -f /mnt/tcrp/stopatfriend ]; then
         echo "Stop at friend detected, stopping boot"
@@ -3004,7 +3020,13 @@ function initialize() {
         for attempt in $(seq 1 20); do [ -n "$(friend_network_ifaces)" ] && break; sleep 1; done
     fi
     eths=$(friend_network_ifaces)
-    [ -n "$eths" ] || { TEXT "No wired or wireless NIC found! - Loader does not work without Network connection."; exit 99; }
+    if [ -z "$eths" ]; then
+        if grep -qw 'mshell.friend_wifi=1' /proc/cmdline; then
+            /bin/sh /root/tools/friend-wifi-diagnostics.sh no-device
+        fi
+        TEXT "No wired or wireless NIC found! - Loader does not work without Network connection."
+        exit 99
+    fi
 
     # Update user config file to latest version
     updateuserconfigfile

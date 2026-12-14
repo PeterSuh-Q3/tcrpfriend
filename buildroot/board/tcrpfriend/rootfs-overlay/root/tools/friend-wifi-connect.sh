@@ -7,7 +7,15 @@ cfg=${1:-/mnt/tcrp/user_config.json}
 sysnet=${MSHELL_FRIEND_SYSNET:-/sys/class/net}
 store=${MSHELL_FRIEND_CONNMAN_STORE:-/var/lib/connman}
 run=${MSHELL_FRIEND_WIFI_RUN:-/run/mshell-friend-wifi}
-log() { printf '[friend-wifi] %s\n' "$*"; }
+log() {
+    printf '[friend-wifi] %s\n' "$*"
+    # Only literal, known messages are persisted; never serialize credentials.
+    case "${1:-}" in
+      'Root access required'|'Wi-Fi SSID or PSK is invalid; configure Wi-Fi again'|'Existing network manager detected; refusing to start competing clients'|'Wi-Fi connection is already being prepared'|'No wireless interface detected'|'WPA or DHCP client is missing'|'Cannot enable wireless interface'|'WPA initialization failed'|'Wi-Fi association timed out'|'Wi-Fi DHCP failed'|'Wi-Fi DHCP returned no usable IPv4 address'|'Wi-Fi association or DHCP timed out; inspect ConnMan and firmware logs')
+        diag=${MSHELL_FRIEND_WIFI_DIAG_LOG:-/mnt/tcrp/friend-wifi-diagnostics.log}
+        if [ -d "${diag%/*}" ]; then printf 'connect.result=%s\n' "$1" >> "$diag" 2>/dev/null || true; fi ;;
+    esac
+}
 [ "$(id -u)" -eq 0 ] || { log 'Root access required'; exit 1; }
 jq -e '(.wifi.ssid|type)=="string" and (.wifi.ssid|utf8bytelength)>0 and (.wifi.ssid|utf8bytelength)<=32 and (.wifi.psk|type)=="string" and (.wifi.psk|length)==64 and (.wifi.psk|explode|all((.>=48 and .<=57) or (.>=65 and .<=70) or (.>=97 and .<=102)))' "$cfg" >/dev/null 2>&1 || { log 'Wi-Fi SSID or PSK is invalid; configure Wi-Fi again'; exit 1; }
 backend=direct

@@ -52,6 +52,14 @@ cat > "$tmp/bin/udhcpc" <<'EOF'
 #!/bin/sh
 touch "$FRIEND_TEST_ROOT/dhcp-started"
 EOF
+cat > "$tmp/bin/dmesg" <<'EOF'
+#!/bin/sh
+printf '%s\n' 'iwlwifi: loaded firmware version 80.123 iwlwifi-gl-c0-fm-c0-83.ucode' 'password=TOP_SECRET_PASSPHRASE psk=TOP_SECRET_PSK'
+EOF
+cat > "$tmp/bin/wpa_cli" <<'EOF'
+#!/bin/sh
+printf '%s\n' 'wpa_state=COMPLETED' 'psk=TOP_SECRET_PSK' 'password=TOP_SECRET_PASSPHRASE'
+EOF
 chmod 755 "$tmp/bin/"*
 export PATH="$tmp/bin:$PATH" FRIEND_TEST_ROOT="$tmp" MSHELL_FRIEND_SYSNET="$tmp/sys" MSHELL_FRIEND_CONNMAN_STORE="$tmp/store" MSHELL_FRIEND_WIFI_RUN="$tmp/run"
 psk=$(printf '%064d' 0)
@@ -68,4 +76,18 @@ FRIEND_TEST_NO_DAEMON=1 sh "$root/buildroot/board/tcrpfriend/rootfs-overlay/root
 [ -f "$tmp/wpa-started" ] && [ -f "$tmp/dhcp-started" ]
 grep -q '192.0.2.5/24' "$tmp/direct-result"
 if FRIEND_TEST_WRONG_NETWORK=1 sh "$root/buildroot/board/tcrpfriend/rootfs-overlay/root/tools/friend-wifi-connect.sh" "$tmp/config.json" >/dev/null; then echo 'Wrong AP accepted' >&2; exit 1; fi
+export MSHELL_FRIEND_WIFI_DIAG_LOG="$tmp/friend-wifi-diagnostics.log"
+sh "$root/buildroot/board/tcrpfriend/rootfs-overlay/root/tools/friend-wifi-diagnostics.sh" connect-failed
+grep -q 'wireless.interface=wlan0' "$MSHELL_FRIEND_WIFI_DIAG_LOG"
+grep -q 'wireless.ipv4=present' "$MSHELL_FRIEND_WIFI_DIAG_LOG"
+grep -q 'wpa.wlan0.state=COMPLETED' "$MSHELL_FRIEND_WIFI_DIAG_LOG"
+grep -q 'kernel.firmware=iwlwifi-gl-c0-fm-c0-83.ucode' "$MSHELL_FRIEND_WIFI_DIAG_LOG"
+grep -q 'connman.state=ready' "$MSHELL_FRIEND_WIFI_DIAG_LOG"
+if grep -Eq 'TOP_SECRET|Passphrase=|password=|psk=' "$MSHELL_FRIEND_WIFI_DIAG_LOG"; then echo 'Secret leaked to persistent diagnostics' >&2; exit 1; fi
+rm -rf "$tmp/sys/wlan0/phy80211"
+sh "$root/buildroot/board/tcrpfriend/rootfs-overlay/root/tools/friend-wifi-diagnostics.sh" no-device
+grep -q 'wireless.interface=absent' "$MSHELL_FRIEND_WIFI_DIAG_LOG"
+if sh "$root/buildroot/board/tcrpfriend/rootfs-overlay/root/tools/friend-wifi-connect.sh" "$tmp/invalid.json" >/dev/null; then exit 1; fi
+grep -q 'connect.result=Wi-Fi SSID or PSK is invalid' "$MSHELL_FRIEND_WIFI_DIAG_LOG"
+if grep -Eq 'TOP_SECRET|Passphrase=|password=|psk=' "$MSHELL_FRIEND_WIFI_DIAG_LOG"; then echo 'Secret leaked to persistent diagnostics' >&2; exit 1; fi
 echo 'FRIEND Wi-Fi PSK/ConnMan/direct tests passed'
