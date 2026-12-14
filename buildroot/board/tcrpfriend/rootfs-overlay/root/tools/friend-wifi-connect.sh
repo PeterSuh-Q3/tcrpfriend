@@ -30,6 +30,22 @@ mkdir "$run/lock" 2>/dev/null || { log 'Wi-Fi connection is already being prepar
 tmp=
 cleanup() { [ -z "$tmp" ] || rm -f "$tmp"; rmdir "$run/lock" 2>/dev/null || true; }
 trap cleanup EXIT HUP INT TERM
+connman_step() {
+    step=$1
+    if result=$(connmanctl "$step" wifi 2>&1); then status=0; else status=$?; fi
+    diag=${MSHELL_FRIEND_WIFI_DIAG_LOG:-/mnt/tcrp/friend-wifi-diagnostics.log}
+    if [ -d "${diag%/*}" ]; then
+        {
+            printf 'connman.%s.exit=%s\n' "$step" "$status"
+            # Never persist free-form command output, SSIDs or credentials.
+            for token in NotSupported NotAvailable NotFound NotReady PermissionDenied InProgress AlreadyEnabled AlreadyDisabled Failed ServiceUnknown Spawn.ExecFailed Spawn.ChildExited NoReply AccessDenied Disconnected; do
+                if printf '%s\n' "$result" | grep -Fqi "$token"; then printf 'connman.%s.error=%s\n' "$step" "$token"; fi
+            done
+        } >> "$diag" 2>/dev/null || true
+    fi
+    unset result
+    return 0
+}
 iface=
 count=0
 while [ "$count" -lt 20 ]; do
@@ -84,8 +100,8 @@ printf '[service_mshellwifi]\nType=wifi\nSSID=%s\nSecurity=psk\nPassphrase=%s\n'
 unset psk
 chmod 600 "$tmp" && mv -f "$tmp" "$store/mshellwifi.config" || exit 1
 tmp=
-connmanctl enable wifi >/dev/null 2>&1 || true
-connmanctl scan wifi >/dev/null 2>&1 || true
+connman_step enable
+connman_step scan
 count=0
 while [ "$count" -lt 30 ]; do
     services=$(connmanctl services 2>/dev/null | awk '{print $NF}')
