@@ -11,7 +11,7 @@ log() {
     printf '[friend-wifi] %s\n' "$*"
     # Only literal, known messages are persisted; never serialize credentials.
     case "${1:-}" in
-      'Root access required'|'Wi-Fi SSID or PSK is invalid; configure Wi-Fi again'|'Existing network manager detected; refusing to start competing clients'|'Wi-Fi connection is already being prepared'|'No wireless interface detected'|'WPA or DHCP client is missing'|'Cannot enable wireless interface'|'WPA initialization failed'|'Wi-Fi association timed out'|'Wi-Fi DHCP failed'|'Wi-Fi DHCP returned no usable IPv4 address'|'Wi-Fi association or DHCP timed out; inspect ConnMan and firmware logs')
+      'Root access required'|'Wi-Fi SSID or PSK is invalid; configure Wi-Fi again'|'Existing network manager detected; refusing to start competing clients'|'Wi-Fi connection is already being prepared'|'No wireless interface detected'|'WPA or DHCP client is missing'|'Wi-Fi is hardware blocked; check the wireless switch or firmware settings'|'Cannot clear Wi-Fi software RF-kill block'|'Cannot enable wireless interface'|'WPA initialization failed'|'Wi-Fi association timed out'|'Wi-Fi DHCP failed'|'Wi-Fi DHCP returned no usable IPv4 address'|'Wi-Fi association or DHCP timed out; inspect ConnMan and firmware logs')
         diag=${MSHELL_FRIEND_WIFI_DIAG_LOG:-/mnt/tcrp/friend-wifi-diagnostics.log}
         if [ -d "${diag%/*}" ]; then printf 'connect.result=%s\n' "$1" >> "$diag" 2>/dev/null || true; fi ;;
     esac
@@ -72,6 +72,14 @@ if [ "$backend" = direct ]; then
     printf 'update_config=0\nnetwork={\n ssid=%s\n scan_ssid=1\n key_mgmt=WPA-PSK\n psk=%s\n}\n' "$ssid_hex" "$psk" > "$run/wpa.conf" || exit 1
     unset psk
     chmod 600 "$run/wpa.conf" || exit 1
+    for rf in "$sysnet/$iface/phy80211"/rfkill*; do
+        [ -d "$rf" ] || continue
+        [ "$(cat "$rf/hard" 2>/dev/null)" != 1 ] || { log 'Wi-Fi is hardware blocked; check the wireless switch or firmware settings'; exit 1; }
+        if [ "$(cat "$rf/soft" 2>/dev/null)" = 1 ]; then
+            printf '0\n' > "$rf/soft" 2>/dev/null || { log 'Cannot clear Wi-Fi software RF-kill block'; exit 1; }
+            [ "$(cat "$rf/soft" 2>/dev/null)" = 0 ] || { log 'Cannot clear Wi-Fi software RF-kill block'; exit 1; }
+        fi
+    done
     ip link set dev "$iface" up || { log 'Cannot enable wireless interface'; exit 1; }
     wpa_supplicant -B -D nl80211 -i "$iface" -c "$run/wpa.conf" -P "$run/wpa.pid" >/dev/null 2>&1 || { log 'WPA initialization failed'; exit 1; }
     count=0
