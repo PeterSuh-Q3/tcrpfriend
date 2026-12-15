@@ -1584,7 +1584,8 @@ GPUEOF
     DMI="$(dmesg | grep -i "DMI:" | sed 's/\[.*\] DMI: //i')"
     echo -ne "DMI: $(msgwarning "$DMI")\n"
     HBACNT=$(lspci -nn | egrep -e "\[0104\]" -e "\[0107\]" | wc -l)
-    NICCNT=$(lspci -nn | egrep -e "\[0200\]" | wc -l)
+    # Count detected physical network interfaces, including USB and Wi-Fi.
+    NICCNT=$(friend_network_ifaces | wc -l)
     echo -ne "SAS/RAID HBAs Count : $(msgalert "$HBACNT"), NICs Count : $(msgalert "$NICCNT"), SAS/SATA Disks Count : $(msgalert "${DISKCNT}"), NVMe Disks Count : $(msgalert "${NVMECNT}")\n"
 	if [ -d /sys/firmware/efi ]; then
 	    msgnormal "System is running in UEFI boot mode\n"
