@@ -81,7 +81,33 @@ if [ "$backend" = direct ]; then
         fi
     done
     ip link set dev "$iface" up || { log 'Cannot enable wireless interface'; exit 1; }
-    wpa_supplicant -B -D nl80211 -i "$iface" -c "$run/wpa.conf" -P "$run/wpa.pid" >/dev/null 2>&1 || { log 'WPA initialization failed'; exit 1; }
+    # Reuse only our own live supplicant for this interface. A stale PID file
+    # alone is not evidence that the process belongs to us.
+    wpa_pid=
+    [ ! -r "$run/wpa.pid" ] || wpa_pid=$(cat "$run/wpa.pid")
+    wpa_owned=0
+    case "$wpa_pid" in
+      ''|*[!0-9]*) ;;
+      *)
+        if [ -r "/proc/$wpa_pid/cmdline" ]; then
+          wpa_args=$(tr '\0' ' ' < "/proc/$wpa_pid/cmdline")
+          case "$wpa_args" in
+            *wpa_supplicant*" -i $iface "*" -c $run/wpa.conf "*) wpa_owned=1 ;;
+          esac
+        fi ;;
+    esac
+    if [ "$wpa_owned" = 0 ]; then
+      # Do not start a second client on an interface already managed elsewhere.
+      for proc in /proc/[0-9]*/cmdline; do
+        [ -r "$proc" ] || continue
+        args=$(tr '\000' ' ' < "$proc" 2>/dev/null) || continue
+        case "$args" in
+          *wpa_supplicant*" -i $iface "*)
+            log 'Existing network manager detected; refusing to start competing clients'; exit 1 ;;
+        esac
+      done
+      wpa_supplicant -B -D nl80211 -i "$iface" -c "$run/wpa.conf" -P "$run/wpa.pid" >/dev/null 2>&1 || { log 'WPA initialization failed'; exit 1; }
+    fi
     count=0
     while [ "$count" -lt 30 ]; do
         [ "$(cat "$sysnet/$iface/carrier" 2>/dev/null)" != 1 ] || break
@@ -95,18 +121,26 @@ case "$1" in
   bound|renew)
     [ -n "${ip:-}" ] || exit 1
     ifconfig "$interface" "$ip" netmask "${subnet:-255.255.255.0}" up || exit 1
-    if ! ip route show default | grep -q .; then
-      set -- ${router:-}; [ -z "${1:-}" ] || ip route add default via "$1" dev "$interface" || true
-      if ! grep -q '^nameserver[[:space:]]' /etc/resolv.conf 2>/dev/null; then
-        for server in ${dns:-}; do printf 'nameserver %s\n' "$server"; done >> /etc/resolv.conf
-      fi
-    fi;;
+    set -- ${router:-}
+    [ -n "${1:-}" ] && [ -n "${dns:-}" ] || exit 1
+    ip route replace default via "$1" dev "$interface" || exit 1
+    # ConnMan may leave a localhost resolver even when it owns no Wi-Fi
+    # service. Use the DHCP-provided DNS independently of the route.
+    { for server in $dns; do printf 'nameserver %s\n' "$server"; done; } > "${MSHELL_FRIEND_RESOLV_CONF:-/etc/resolv.conf}" || exit 1
+    : > "${MSHELL_FRIEND_WIFI_RUN:-/run/mshell-friend-wifi}/dhcp-bound"
+    ;;
 esac
 HOOK
     chmod 700 "$run/dhcp-hook" || exit 1
+    # Discard the previous lease marker; never accept a stale address as success.
+    [ ! -e "$run/dhcp-bound" ] || rm -f "$run/dhcp-bound"
+    export MSHELL_FRIEND_WIFI_RUN="$run"
     udhcpc -n -q -t 5 -T 3 -i "$iface" -s "$run/dhcp-hook" >/dev/null 2>&1 || { log 'Wi-Fi DHCP failed'; exit 1; }
     address=$(ip -4 -o addr show dev "$iface" 2>/dev/null | awk '$4 !~ /^169\.254\./ {print $4; exit}')
     [ -n "$address" ] || { log 'Wi-Fi DHCP returned no usable IPv4 address'; exit 1; }
+    [ -f "$run/dhcp-bound" ] || { log 'Wi-Fi DHCP failed'; exit 1; }
+    ip -4 route show default dev "$iface" | grep -q '^default ' || { log 'Wi-Fi DHCP failed'; exit 1; }
+    grep -q '^nameserver[[:space:]]' "${MSHELL_FRIEND_RESOLV_CONF:-/etc/resolv.conf}" 2>/dev/null || { log 'Wi-Fi DHCP failed'; exit 1; }
     log "Connected on $iface: $address"; exit 0
 fi
 tmp=$(mktemp "$store/.mshell-wifi.XXXXXX") || exit 1

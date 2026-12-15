@@ -329,7 +329,7 @@ function showlastupdate() {
 0.1.5l Ignore the empty default ipsettings scaffold and remain on DHCP.
 0.1.5m Detect custom and dsm-kernel-compat kernel signatures to skip kpatch,
        including when all-modules is selected.
-0.1.5o Prefer wired networking; connect configured Wi-Fi directly when wired networking is unavailable.
+0.1.5o Prefer Ethernet; connect to saved Wi-Fi without ConnMan as a fallback.
 	   
 EOF
 }
