@@ -1689,6 +1689,30 @@ function friend_wired_ifaces() {
   done
 }
 
+# A wired device must be present; its carrier or address is not required.
+# Do not count software interfaces, wireless interfaces, or non-Ethernet links.
+function friend_require_wired_for_wifi() {
+  local root="${MSHELL_FRIEND_SYSNET:-/sys/class/net}" path name wifi=0 wired=0
+  for path in "$root"/*; do
+    [ -e "$path" ] || continue
+    name=${path##*/}
+    case "$name" in lo|p2p*) continue;; esac
+    if [ -e "$path/phy80211" ] || [ -d "$path/wireless" ]; then
+      wifi=1
+    elif [ -e "$path/device" ] && [ "$(cat "$path/type" 2>/dev/null)" = 1 ]; then
+      wired=1
+    fi
+  done
+  if [ "$wifi" -eq 1 ] && [ "$wired" -eq 0 ]; then
+    printf '\n%s\n' 'A wired network interface is required.' \
+      'Wi-Fi is provided as a secondary interface. DSM boot and network' \
+      'stability in a Wi-Fi-only configuration have not been verified.' \
+      'Connect at least one wired network adapter and restart.' >&2
+    return 1
+  fi
+  return 0
+}
+
 function friend_primary_ipv4() {
   local addr iface
   addr=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1; i<NF; i++) if ($i == "src") {print $(i+1); exit}}')
@@ -2394,6 +2418,8 @@ function readconfig() {
 
 function boot() {
 
+    friend_require_wired_for_wifi || return 1
+
     # Welcome message
     welcome
 
@@ -2621,6 +2647,7 @@ function boot() {
 		# started by the first console.  Use an atomic mkdir lock so the extra
 		# console exits quietly instead of presenting that benign race as a
 		# boot failure.
+		friend_require_wired_for_wifi || return 1
 		KEXEC_LOCK="/run/tcrp-kexec-handoff.lock"
 		KEXEC_LOG="/tmp/tcrp-kexec.log"
 		if ! mkdir "${KEXEC_LOCK}" 2>/dev/null; then
