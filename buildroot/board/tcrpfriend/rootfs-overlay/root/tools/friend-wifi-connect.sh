@@ -19,17 +19,6 @@ log() {
 [ "$(id -u)" -eq 0 ] || { log 'Root access required'; exit 1; }
 jq -e '(.wifi.ssid|type)=="string" and (.wifi.ssid|utf8bytelength)>0 and (.wifi.ssid|utf8bytelength)<=32 and (.wifi.psk|type)=="string" and (.wifi.psk|length)==64 and (.wifi.psk|explode|all((.>=48 and .<=57) or (.>=65 and .<=70) or (.>=97 and .<=102)))' "$cfg" >/dev/null 2>&1 || { log 'Wi-Fi SSID or PSK is invalid; configure Wi-Fi again'; exit 1; }
 backend=direct
-for wired in "$sysnet"/eth*; do
-    [ -e "$wired" ] || continue
-    dev=${wired##*/}
-    [ "$(cat "$wired/carrier" 2>/dev/null)" = 1 ] || continue
-    if ip -4 -o addr show dev "$dev" 2>/dev/null | awk '$4 !~ /^169\.254\./ && $4 !~ /^127\./ {found=1} END {exit !found}'; then
-        if ip route show default | grep -Eq "(^|[[:space:]])dev[[:space:]]+$dev([[:space:]]|$)"; then
-            log "Wired network available on $dev; Wi-Fi not needed"
-            exit 0
-        fi
-    fi
-done
 mkdir -p "$run" "$store" || exit 1
 chmod 700 "$run" || exit 1
 mkdir "$run/lock" 2>/dev/null || { log 'Wi-Fi connection is already being prepared'; exit 1; }
@@ -121,6 +110,11 @@ case "$1" in
   bound|renew)
     [ -n "${ip:-}" ] || exit 1
     ifconfig "$interface" "$ip" netmask "${subnet:-255.255.255.0}" up || exit 1
+    # Keep the existing primary interface's default route and DNS unchanged.
+    if ip -4 route show default | awk -v wifi="$interface" '{for(i=1;i<NF;i++) if($i=="dev" && $(i+1)!=wifi) found=1} END {exit !found}'; then
+      : > "${MSHELL_FRIEND_WIFI_RUN:-/run/mshell-friend-wifi}/dhcp-bound"
+      exit 0
+    fi
     set -- ${router:-}
     [ -n "${1:-}" ] && [ -n "${dns:-}" ] || exit 1
     ip route replace default via "$1" dev "$interface" || exit 1
@@ -139,7 +133,7 @@ HOOK
     address=$(ip -4 -o addr show dev "$iface" 2>/dev/null | awk '$4 !~ /^169\.254\./ {print $4; exit}')
     [ -n "$address" ] || { log 'Wi-Fi DHCP returned no usable IPv4 address'; exit 1; }
     [ -f "$run/dhcp-bound" ] || { log 'Wi-Fi DHCP failed'; exit 1; }
-    ip -4 route show default dev "$iface" | grep -q '^default ' || { log 'Wi-Fi DHCP failed'; exit 1; }
+    ip -4 route show default | grep -q '^default ' || { log 'Wi-Fi DHCP failed'; exit 1; }
     grep -q '^nameserver[[:space:]]' "${MSHELL_FRIEND_RESOLV_CONF:-/etc/resolv.conf}" 2>/dev/null || { log 'Wi-Fi DHCP failed'; exit 1; }
     log "Connected on $iface: $address"; exit 0
 fi

@@ -1886,7 +1886,8 @@ function getip() {
     # 쓰는 호출부(patchramdisk/checkupgrade/upgradefriend 등)만 있고, 값
     # 자체를 실제 통신에 쓰는 곳은 없다 - primary가 있으면 그 IP를, 없으면
     # 마지막으로 확인된 IP를 대표값으로 남긴다.
-    IP="${PRIMARYIP:-${LASTIP}}"
+    IP="${PRIMARYIP:-$(friend_primary_ipv4)}"
+    IP="${IP:-${LASTIP}}"
 }
 
 function checkfiles() {
@@ -2465,6 +2466,8 @@ function boot() {
                 echo '[friend-wifi] Connection unavailable; continuing with existing network'
             fi
         fi
+        # Include the Wi-Fi address obtained after static network setup.
+        getip
     else
         sortnetif 2>&1 | awk '{ print strftime("%Y-%m-%d %H:%M:%S"), $0; }' >>$FRIENDLOG
         # Set Mac Address according to user_config

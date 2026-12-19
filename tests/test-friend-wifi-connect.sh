@@ -26,8 +26,8 @@ cat > "$tmp/bin/ip" <<'EOF'
 #!/bin/sh
 case "$*" in
   *"addr show"*) printf '2: wlan0    inet 192.0.2.5/24 scope global wlan0\n';;
-  *"route show"*) [ "${FRIEND_TEST_ROUTE_FAIL:-0}" = 0 ] && echo 'default via 192.0.2.1 dev wlan0';;
-  *"route replace"*) [ "${FRIEND_TEST_ROUTE_FAIL:-0}" = 0 ];;
+  *"route show"*) if [ "${FRIEND_TEST_WIRED:-0}" = 1 ]; then echo 'default via 192.0.2.1 dev eth0'; else [ "${FRIEND_TEST_ROUTE_FAIL:-0}" = 0 ] && echo 'default via 192.0.2.1 dev wlan0'; fi;;
+  *"route replace"*) touch "$FRIEND_TEST_ROOT/route-replaced"; [ "${FRIEND_TEST_ROUTE_FAIL:-0}" = 0 ];;
 esac
 EOF
 cat > "$tmp/bin/ifconfig" <<'EOF'
@@ -106,6 +106,12 @@ if FRIEND_TEST_NO_DNS=1 sh "$root/buildroot/board/tcrpfriend/rootfs-overlay/root
 FRIEND_TEST_NO_DAEMON=1 sh "$root/buildroot/board/tcrpfriend/rootfs-overlay/root/tools/friend-wifi-connect.sh" "$tmp/config.json" > "$tmp/direct-result"
 [ -f "$tmp/wpa-started" ] && [ -f "$tmp/dhcp-started" ]
 grep -q '192.0.2.5/24' "$tmp/direct-result"
+rm -f "$tmp/route-replaced" "$tmp/dhcp-started"
+printf 'nameserver 192.0.2.53\n' > "$tmp/resolv.conf"
+FRIEND_TEST_WIRED=1 sh "$root/buildroot/board/tcrpfriend/rootfs-overlay/root/tools/friend-wifi-connect.sh" "$tmp/config.json" > "$tmp/wired-result"
+[ -f "$tmp/dhcp-started" ] && [ ! -f "$tmp/route-replaced" ]
+grep -q '^nameserver 192.0.2.53$' "$tmp/resolv.conf"
+grep -q 'Connected on wlan0: 192.0.2.5/24' "$tmp/wired-result"
 export MSHELL_FRIEND_WIFI_DIAG_LOG="$tmp/friend-wifi-diagnostics.log"
 sh "$root/buildroot/board/tcrpfriend/rootfs-overlay/root/tools/friend-wifi-diagnostics.sh" connect-failed
 grep -q 'wireless.interface=wlan0' "$MSHELL_FRIEND_WIFI_DIAG_LOG"
