@@ -9,7 +9,7 @@
 source /root/menufunc.h
 #####################################################################################################
 
-BOOTVER="0.1.5o"
+BOOTVER="0.1.5p"
 FRIENDLOG="/mnt/tcrp/friendlog.log"
 AUTOUPDATES="1"
 userconfigfile=/mnt/tcrp/user_config.json
@@ -307,6 +307,9 @@ function history() {
 	0.1.5m Detect custom and dsm-kernel-compat kernel signatures in zImage-dsm;
 	       skip FRIEND kpatch independently of the selected module pack.
 	0.1.5o Support configured Wi-Fi PSK connections and separate wireless from wired NIC handling.
+	0.1.5p Improve PCIe Ethernet support for Realtek RTL8168M, RTL8125D/BP/K
+	       and RTL8126A; stabilize Intel I226 power management. Include NIC
+	       firmware, require wired networking and show Wi-Fi IPs separately.
 
     Current Version : ${BOOTVER}
     --------------------------------------------------------------------------------------
@@ -330,6 +333,8 @@ function showlastupdate() {
 0.1.5m Detect custom and dsm-kernel-compat kernel signatures to skip kpatch,
        including when all-modules is selected.
 0.1.5o Prefer Ethernet; connect to saved Wi-Fi without ConnMan as a fallback.
+0.1.5p Improve Realtek RTL8168M, RTL8125D/BP/K and RTL8126A support and
+       Intel I226 stability; include NIC firmware and require wired networking.
 	   
 EOF
 }
